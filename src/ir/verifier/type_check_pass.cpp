@@ -413,7 +413,7 @@ void AsyncHandleChecker::CheckAsyncOperands(const CallPtr& op) {
       mismatch("requires a bound event for wait_event or defer_wait_event");
     }
   }
-  if (IsTileAsyncTransfer(op) && op->args_.size() == 4) {
+  if (IsTileAsyncTransfer(op) && op->args_.size() >= 4) {
     if (!IsOp(As<Call>(definitions_.Resolve(op->args_[3]).value), "pld.system.make_session")) {
       mismatch("requires a session from pld.system.make_session in this function");
     }
@@ -439,17 +439,18 @@ void AsyncHandleChecker::CheckAsyncOperands(const CallPtr& op) {
     mismatch(
         "requires a preceding, unconsumed tile async transfer event in the same branch and loop iteration");
   }
-  const bool implicit_session = IsOp(submit, "pld.tensor.get_async_event");
+  const bool implicit_session =
+      IsOp(submit, "pld.tensor.get_async_event") || IsOp(submit, "pld.tensor.put_async_event");
   const bool explicit_session = IsTileAsyncTransfer(submit);
   if (!implicit_session && !explicit_session) {
     mismatch("requires a statically traceable distributed transfer event from this function");
-  } else if (implicit_session && op->args_.size() == 2) {
+  } else if (implicit_session && op->args_.size() >= 2) {
     mismatch("requires the event-only form for tensor GET; omit the session argument");
-  } else if (op->args_.size() == 2) {
+  } else if (op->args_.size() >= 2) {
     const auto session = definitions_.Resolve(op->args_[1]);
     if (!IsOp(As<Call>(session.value), "pld.system.make_session")) {
       mismatch("requires an explicit session from pld.system.make_session");
-    } else if (explicit_session && submit->args_.size() == 4 &&
+    } else if (explicit_session && submit->args_.size() >= 4 &&
                definitions_.Resolve(submit->args_[3]).identity != session.identity) {
       mismatch("requires the same session that submitted the transfer");
     }

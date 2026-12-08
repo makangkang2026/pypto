@@ -676,6 +676,23 @@ def put_async(
     return DistributedTensor(expr=call)
 
 
+def put_async_event(
+    dst: DistributedTensor,
+    peer: IntLike,
+    src: Tensor | DistributedTensor,
+    *,
+    engine: CommEngine = CommEngine.URMA,
+) -> tuple[DistributedTensor, AsyncEvent]:
+    """Submit one contiguous PUT and return (dst alias, event).
+
+    RDMA accepts registered endpoints in the same DEVICE communication domain.
+    Call wait_event before reusing the source, or defer_wait_event to the task.
+    """
+    (dst_expr,) = _unwrap_distributed_tensors("pld.tensor.put_async_event", dst=dst)
+    call = _ir_tensor.put_async_event(dst_expr, _unwrap(peer), _unwrap(src), engine=engine)
+    return _wrap_async_transfer_result(dst, call)
+
+
 def get_async_event(
     dst: TensorT, peer: IntLike, src: DistributedTensor, *, engine: CommEngine = CommEngine.URMA
 ) -> tuple[TensorT, AsyncEvent]:
@@ -685,7 +702,7 @@ def get_async_event(
         dst: Local GM destination with the same shape and dtype as src.
         peer: Rank supplying the data.
         src: Window-bound source on the remote rank.
-        engine: Communication engine. Currently only URMA is supported.
+        engine: URMA, or RDMA for an A3 InCore request with registered endpoints.
 
     Returns:
         A pair containing an alias of dst and the pending AsyncEvent. Wait for the event before
@@ -1396,6 +1413,7 @@ __all__ = [
     "get_async_event",
     "put",
     "put_async",
+    "put_async_event",
     "remote_store",
     "reduce_scatter",
     "window",

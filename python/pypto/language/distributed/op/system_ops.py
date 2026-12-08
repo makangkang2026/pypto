@@ -37,7 +37,7 @@ Typical use sites for ``world_size``:
 from collections.abc import Sequence
 
 from pypto.ir.op.distributed import system_ops as _ir_system
-from pypto.language.typing import AsyncEvent, AsyncSession, IntLike, Scalar
+from pypto.language.typing import AsyncEvent, AsyncSession, IntLike, Scalar, Tile
 from pypto.pypto_core.ir import Call, CommEngine, NotifyOp, WaitCmp
 
 from ..typing.comm_ctx import CommCtx
@@ -45,20 +45,25 @@ from ..typing.distributed_tensor import DistributedTensor
 from ._utils import _normalize_intlike, _unwrap
 
 
-def make_session(comm_ctx: CommCtx, *, engine: CommEngine = CommEngine.URMA) -> AsyncSession:
+def make_session(
+    comm_ctx: CommCtx, _scratch: Tile | None = None, *, engine: CommEngine = CommEngine.URMA
+) -> AsyncSession:
     """Create an AIV-local communication session that PUT and GET can reuse across peers.
 
     Args:
         comm_ctx: Communication context identifying the workspace.
-        engine: Communication engine. Currently only URMA is supported.
+        engine: URMA on A5, or RDMA on A3.
+        _scratch: Compiler-owned UB allocation in materialized IR; omit in user code.
 
     Returns:
         An async session shared by submissions from this AIV.
     """
-    return AsyncSession(expr=_ir_system.make_session(_unwrap(comm_ctx), engine=engine))
+    return AsyncSession(expr=_ir_system.make_session(_unwrap(comm_ctx), _unwrap(_scratch), engine=engine))
 
 
-def wait_event(event: AsyncEvent, session: AsyncSession | None = None) -> Scalar:
+def wait_event(
+    event: AsyncEvent, session: AsyncSession | None = None, _scratch: Tile | None = None
+) -> Scalar:
     """Wait in the issuing kernel for a distributed PUT or GET to complete.
 
     Args:
@@ -69,10 +74,12 @@ def wait_event(event: AsyncEvent, session: AsyncSession | None = None) -> Scalar
         A BOOL scalar indicating success. After success the kernel can read the GET destination or
         reuse the PUT source.
     """
-    return Scalar(expr=_ir_system.wait_event(_unwrap(event), _unwrap(session)))
+    return Scalar(expr=_ir_system.wait_event(_unwrap(event), _unwrap(session), _unwrap(_scratch)))
 
 
-def defer_wait_event(event: AsyncEvent, session: AsyncSession | None = None) -> Call:
+def defer_wait_event(
+    event: AsyncEvent, session: AsyncSession | None = None, _scratch: Tile | None = None
+) -> Call:
     """Hand completion of a distributed transfer to the issuing task.
 
     Args:
@@ -83,7 +90,7 @@ def defer_wait_event(event: AsyncEvent, session: AsyncSession | None = None) -> 
         A statement call that registers the event. Dependent tasks can use the data after task
         completion.
     """
-    return _ir_system.defer_wait_event(_unwrap(event), _unwrap(session))
+    return _ir_system.defer_wait_event(_unwrap(event), _unwrap(session), _unwrap(_scratch))
 
 
 def num_workers() -> Scalar:

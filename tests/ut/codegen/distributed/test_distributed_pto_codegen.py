@@ -2652,7 +2652,7 @@ def test_urma_scatter_get_wait_event_has_no_backend_lowering():
             _, event = pld.tile.get_async(dst, 1, src, session)
             pld.system.wait_event(event)
 
-    with pytest.raises(ValueError, match="No codegen registered for operation: pld.system.wait_event"):
+    with pytest.raises(ValueError, match="wait_event requires a supported materialized native session"):
         _generate_mlir_a5(P)
 
 
@@ -3085,5 +3085,5 @@ def test_urma_gather_put_wait_event_has_no_backend_lowering():
             _, event = pld.tile.put_async(dst, 1, src, session)
             pld.system.wait_event(event)
 
-    with pytest.raises(ValueError, match="No codegen registered for operation: pld.system.wait_event"):
+    with pytest.raises(ValueError, match="wait_event requires a supported materialized native session"):
         _generate_mlir_a5(P)

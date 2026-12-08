@@ -832,8 +832,7 @@ class TupleConsumerCollector : public ir::IRVisitor {
         INTERNAL_CHECK_SPAN(!elements[index], op->span_)
             << "Internal error: element " << index << " of tuple '" << base->name_hint_
             << "' is bound twice, by '" << elements[index]->name_hint_ << "' and '" << op->var_->name_hint_
-            << "'; only one of them can name the destination the "
-            << "instruction writes";
+            << "'; only one of them can name the destination the " << "instruction writes";
         elements[index] = op->var_;
       }
     }
@@ -3344,6 +3343,9 @@ void PTOCodegen::VisitStmt_(const AssignStmtPtr& op) {
     if (auto it = fs_.urma_transfer_destinations.find(rhs.get());
         it != fs_.urma_transfer_destinations.end()) {
       fs_.urma_transfer_destinations[op->var_.get()] = it->second;
+      if (auto event = fs_.rdma_events.find(rhs.get()); event != fs_.rdma_events.end()) {
+        fs_.rdma_events[op->var_.get()] = event->second;
+      }
       return;
     }
     if (auto it = vf_return_aliases_.find(rhs.get()); it != vf_return_aliases_.end()) {
@@ -3352,6 +3354,13 @@ void PTOCodegen::VisitStmt_(const AssignStmtPtr& op) {
     }
   }
   if (auto item = ir::As<ir::TupleGetItemExpr>(op->value_)) {
+    if (auto tuple = ir::AsVarLike(item->tuple_); tuple && item->index_ == 1) {
+      auto event = fs_.rdma_events.find(tuple.get());
+      if (event != fs_.rdma_events.end()) {
+        BindVarToMlir(op->var_, event->second);
+        return;
+      }
+    }
     if (auto tuple = ir::AsVarLike(item->tuple_); tuple && vf_return_aliases_.count(tuple.get())) {
       const auto& values = vf_return_aliases_.at(tuple.get());
       INTERNAL_CHECK_SPAN(item->index_ >= 0 && static_cast<size_t>(item->index_) < values.size(), op->span_)
@@ -3575,7 +3584,7 @@ void PTOCodegen::VisitStmt_(const AssignStmtPtr& op) {
   // resolve ``ctx`` via the standard ``GetExprAsCode(call->args_[0])`` path.
   const auto& var_type = op->var_->GetType();
   if ((As<ScalarType>(var_type) || As<ir::RegType>(var_type) || As<CommCtxType>(var_type) ||
-       As<ir::AsyncSessionType>(var_type)) &&
+       As<ir::AsyncSessionType>(var_type) || As<ir::AsyncEventType>(var_type)) &&
       !fs_.current_expr_value.empty()) {
     BindVarToMlir(op->var_, fs_.current_expr_value);
   }

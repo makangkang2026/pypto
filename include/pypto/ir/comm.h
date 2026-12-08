@@ -69,6 +69,7 @@ enum class CommEngine : int {
   kDefault = 0,
   kURMA = 1,
   kCCU = 2,
+  kRDMA = 3,
 };
 
 // Underlying values are stored in tile.mgather's integer `coalesce` kwarg.
@@ -126,6 +127,8 @@ inline std::string CommEngineToString(CommEngine engine) {
       return "URMA";
     case CommEngine::kCCU:
       return "CCU";
+    case CommEngine::kRDMA:
+      return "RDMA";
     default:
       throw pypto::TypeError("Unknown CommEngine: " + std::to_string(static_cast<int>(engine)));
   }

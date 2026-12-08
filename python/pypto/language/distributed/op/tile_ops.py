@@ -42,7 +42,7 @@ def _is_region_arg(x: object) -> TypeGuard[Sequence[IntLike]]:
 
 
 def put_async(
-    dst: DistributedTensor, peer: IntLike, src: Tensor, session: AsyncSession
+    dst: DistributedTensor, peer: IntLike, src: Tensor, session: AsyncSession, _scratch: Tile | None = None
 ) -> tuple[DistributedTensor, AsyncEvent]:
     """Submit a single-peer PUT from a dense local GM view to a remote window.
 
@@ -59,12 +59,12 @@ def put_async(
         The destination alias and its completion event. Pass the event to wait_event or defer_wait_event.
     """
     (dst_expr,) = _unwrap_distributed_tensors("pld.tile.put_async", dst=dst)
-    call = _ir_tile.put_async(dst_expr, _unwrap(peer), _unwrap(src), _unwrap(session))
+    call = _ir_tile.put_async(dst_expr, _unwrap(peer), _unwrap(src), _unwrap(session), _unwrap(_scratch))
     return _wrap_async_transfer_result(dst, call)
 
 
 def get_async(
-    dst: TensorT, peer: IntLike, src: DistributedTensor, session: AsyncSession
+    dst: TensorT, peer: IntLike, src: DistributedTensor, session: AsyncSession, _scratch: Tile | None = None
 ) -> tuple[TensorT, AsyncEvent]:
     """Submit a single-peer GET from a remote window into a dense local GM view.
 
@@ -81,7 +81,7 @@ def get_async(
         The destination alias and its completion event. Pass the event to wait_event or defer_wait_event.
     """
     (src_expr,) = _unwrap_distributed_tensors("pld.tile.get_async", src=src)
-    call = _ir_tile.get_async(_unwrap(dst), _unwrap(peer), src_expr, _unwrap(session))
+    call = _ir_tile.get_async(_unwrap(dst), _unwrap(peer), src_expr, _unwrap(session), _unwrap(_scratch))
     return _wrap_async_transfer_result(dst, call)
 
 

@@ -91,3 +91,78 @@ workspace。所有失败都是显式的；不存在静默的 SDMA/RDMA 回退。
 **兼容性。** 返回类型（`dst`）与完成保证保持稳定。容量校验不改变生成 kernel 的
 ABI；符号化的视图/槽位大小在 host orchestration 中检查。静态窗口声明现在会在编译期
 校验，因此窗口视图超出其后备分配的现有程序会被拒绝，而不是继续编译。显式 session GET 的支持范围见上文。核内 `wait`/`test`、PTOAS 原生 lowering 和多 SGE 传输属于后续工作。
+
+## A3 RDMA session/event 接入
+
+A3 InCore 使用 `pld.tensor.put_async_event/get_async_event(dst, peer, src,
+engine=pld.CommEngine.RDMA)`，返回 `(dst 的别名, event)`。dst 为读写，src 为只读。
+每个 event 必须在同一分支、同一循环迭代内恰好 wait 或 defer 一次；直接在
+HOST、CHIP、SPMD 提交 RDMA 会报错。原有只返回 dst 的 put_async/get_async 保留 URMA 合同。
+
+Tile 层显式调用 `pld.system.make_session(ctx, engine=pld.CommEngine.RDMA)`，再把
+session 传给 `pld.tile.put_async/get_async`。同一 AIV invocation 可多次使用 session，
+每次单独提供 peer。Tensor 层按需补 session；正常内存规划分配 512 字节 UB 空间，
+其中后 256 字节用作原生 scratch，保证分配从 UB0 开始时仍满足 ISA 非空地址要求。
+生存期延续到最后一个完成操作，不在用户内核里固定使用 UB 地址 0。
+
+两端必须是同一 RDMA-only DEVICE 域内已注册的连续 GM 视图，dtype 一致。
+默认 QP 0，地址和长度满足 64 字节对齐，长度为正且不超过 INT32_MAX。
+既有 Tensor/view lowering 计算 start_offset 和命名窗口偏移，adapter 再用
+真实 peer MR 基址加远端偏移，不重复累计偏移。不增加 Host 发包、staging 或批处理。
+GM 子范围用 `pl.tensor.view(window, [1, count], offsets=[0, offset])` 表达；InCore 中的
+`pl.slice` 会下降为 Tile 加载，不能把加载结果用作已注册的 RDMA 端点。
+
+wait_event 在当前 AIV 执行 ISA 原生 event.Wait(session)，返回 BOOL；失败同时登记
+task 错误，不能放行消费者。GET wait 成功后可在同核读取 dst。
+defer_wait_event 才登记真实完成条件；AICPU 在该 AIV FIN 后接手，并在核成功且全部
+deferred 请求成功后放行后继。提交不隐式 defer。各 session 共用 AIV 调用内的待处理
+event 计数，在提交前保留完成跟踪容量。
+
+native adapter 随业务 AIV 编译，并静态检查 runtime helper ABI；复用 Simpler 已有的
+非消费式 checked 提交核心和 IN_DIE token。原 SDK checked wrapper 保持提交并移交的
+合同。编译使用完整 SDK flags，需启用既有 RDMA workspace 能力；不支持时明确构建失败。
+
+`compiled.prepare(rdma_config=...)` 接收 Simpler RdmaConfig 或其字段映射，统一投影到
+生成域、persistent 域和外部域；`worker.create_comm_domain(..., rdma_config=...)`
+可以覆盖外部域配置，参数校验复用 Simpler。Host 只准备资源和调度任务。
+
+编译通过不代表实机通过。后续验证需覆盖 GET 同核 wait/消费、defer 后继消费、窗口
+canary、连续请求及 CQ 绕回。独立 task 共享物理 CQ 的并发交接仍是 URMA/RDMA 共同待
+验证项，不引入 FIN 前 AICPU 进度服务或 RDMA 私有队列锁。
+
+激活项目环境和匹配的 CANN SDK 后，可复现本地编译检查：
+
+```bash
+export PYTHONPATH="$PWD/python"
+export SIMPLER_ENABLE_PTO_RDMA_WORKSPACE=1
+# 先将 PTOAS_ROOT 指向工具链固定版本的 PTOAS 安装目录。
+bash tests/scripts/build_rdma_development.sh
+bash tests/scripts/verify_rdma_development.sh /path/to/runtime-pinned-pto-isa
+```
+
+脚本覆盖两种内存规划、GET/PUT 和 wait/defer，并通过正式 PyPTO/SDK 编译入口生成
+完整设备 ELF。JUnit 和 ELF 保存在 `build/rdma-native`。分布式 `--codegen-only`
+检查准备 256 B、4 KiB、64 KiB 的双 rank PUT/GET 程序，覆盖同核 wait/消费与 defer 后继消费。
+PUT 的远端目的数据在两个 rank 均结束后核对；本地后继只读取不变的源数据，
+因为本地完成不能证明对端发起的 PUT 已经结束。
+这些是编译检查；拿到已分配的空闲设备后，去掉 `--codegen-only` 才是实机验收。
+先在队列外构建完整重放产物，再将单个用例提交为一次设备任务：
+
+```bash
+python tests/scripts/prepare_rdma_onboard.py build/rdma-onboard
+python tests/scripts/prepare_rdma_onboard.py build/rdma-onboard --operation=put
+python tests/scripts/prepare_rdma_onboard.py build/rdma-onboard --layer=tile
+python tests/scripts/prepare_rdma_onboard.py build/rdma-onboard --layer=tile --operation=put
+task-submit --device auto --device-num 2 --max-time 300 --run \
+  'bash runtime/.claude/skills/onboard-arch-precheck/check.sh a2a3 && \
+   python -m pytest "tests/st/distributed/test_l3_rdma_events.py::test_registered_rdma_events[wait-256]" \
+   --platform=a2a3 --device="$TASK_DEVICE" -n 0 --rdma-prepared-dir=build/rdma-onboard'
+```
+
+`test_registered_rdma_tile_events` 用例在 256 字节下覆盖显式 Tile session 的
+PUT/GET 和两种完成模式；Tensor 用例还覆盖 4 KiB、64 KiB。每个用例复用已注册窗口
+执行三轮，校验数据、未修改的源以及两侧各 64 字节的 canary。
+未启用既有 RDMA overlay 开关时，实机用例按能力缺失跳过；专项验收必须显式启用并要求零跳过。
+
+`--rdma-prepared-dir` 必须包含完整 binary manifest；缺少时直接失败，不在占卡期间
+回退到编译。其余大小和等待模式分别提交，单个用例结束后由队列释放设备。

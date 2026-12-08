@@ -343,6 +343,47 @@ for peer in pl.range(nranks):
 `remote_load` reads the peer's window slice into a local tile. The offset
 and shape must match what the peer stored — a mismatch reads garbage.
 
+## A3 RDMA Sessions and Events
+
+RDMA submission runs inside an InCore/AIV function. Host and CHIP functions
+prepare communication domains and schedule kernels; they do not send data.
+Both operands must be contiguous, matching-dtype views in the same registered
+RDMA-only DEVICE domain. Addresses and byte counts are 64-byte aligned; the
+positive byte count must fit INT32_MAX. Ordinary tensors are not implicitly
+registered or copied into staging windows.
+
+Tensor calls construct and reuse an invocation-local session automatically:
+
+```python
+dst, event = pld.tensor.get_async_event(dst, peer, src, engine=pld.CommEngine.RDMA)
+if pld.system.wait_event(event):
+    value = pl.load(dst, [0, 0], [1, 64])
+```
+
+`pld.tensor.put_async_event(dst, peer, src, engine=pld.CommEngine.RDMA)`
+submits the reverse direction, local source to peer destination. Both return
+the destination alias and an event immediately. Native `wait_event` executes
+on the issuing AIV and returns success. Local PUT completion does not prove
+that another rank's PUT into this rank has completed.
+
+Tile calls take an explicit peer-independent session. Each request supplies
+its own peer, and the same session may submit multiple requests:
+
+```python
+session = pld.system.make_session(pld.get_comm_ctx(src), engine=pld.CommEngine.RDMA)
+dst, event = pld.tile.get_async(dst, peer, src, session)
+pld.system.defer_wait_event(event, session)
+```
+
+`pld.tile.put_async` uses the same event contract. Every event must reach
+exactly one wait or defer in its branch and loop iteration. Deferral hands
+completion to AICPU after the issuing AIV FIN; a dependent task runs only
+after both kernel and RDMA success. Submission does not implicitly defer.
+Sessions and events cannot cross independent tasks or runs. The existing
+destination-only `pld.tensor.put_async` and `get_async` keep their URMA contract.
+See [A3 RDMA implementation and validation](../../dev/distributed_async.md)
+for workspace configuration, build prerequisites and acceptance commands.
+
 ## 2-Segment vs 3-Segment Namespace
 
 | Short form (`pld.*`) | Full path |

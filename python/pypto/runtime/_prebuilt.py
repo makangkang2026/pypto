@@ -19,6 +19,7 @@ from pathlib import Path, PurePosixPath
 from types import ModuleType
 from typing import Any, cast
 
+from pypto._rdma_event import validate_rdma_event_abi
 from pypto.jit._artifact_manifest import (
     ArtifactSpec,
     ArtifactState,
@@ -93,6 +94,7 @@ def write_chip_binaries(
     binaries: dict[bytes, dict[str, Any]] = {}
     kernel_records: list[dict[str, Any]] = []
     for kernel, binary in kernels:
+        validate_rdma_event_abi(kernel.get("rdma_event_abi"), platform)
         binary_record = binaries.get(binary)
         if binary_record is None:
             binary_record = _save_bytes(directory, f"prebuilt/kernel_{len(binaries)}.bin", binary)
@@ -103,6 +105,7 @@ def write_chip_binaries(
                 "name": kernel.get("name", str(kernel["func_id"])),
                 "signature": _encode_signature(kernel.get("signature", [])),
                 "binary": binary_record,
+                **({"rdma_event_abi": kernel["rdma_event_abi"]} if "rdma_event_abi" in kernel else {}),
             }
         )
     record = {
@@ -355,8 +358,10 @@ def _read_chip(
         if not isinstance(kernel, dict):
             raise ValueError(f"Invalid prebuilt kernel record: {root}")
         kernel = cast("dict[str, Any]", kernel)
-        if set(kernel) != {"func_id", "name", "signature", "binary"}:
+        fields = {"func_id", "name", "signature", "binary"}
+        if set(kernel) not in (fields, fields | {"rdma_event_abi"}):
             raise ValueError(f"Invalid prebuilt kernel record: {root}")
+        validate_rdma_event_abi(kernel.get("rdma_event_abi"), platform)
         fid = kernel["func_id"]
         if type(fid) is not int or not 0 <= fid < 2**31 or fid in seen:
             raise ValueError(f"Invalid or duplicate prebuilt function ID: {fid!r}")

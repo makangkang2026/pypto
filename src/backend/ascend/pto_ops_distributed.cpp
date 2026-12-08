@@ -1553,9 +1553,16 @@ void RegisterDistributedOps(Backend& backend, AscendPtoTarget target,
     AsPto(backend).EmitUrmaScatterGet(op);
     return std::string{};
   });
-  // The verifier pairs the event with its GET or PUT, whose helper registers completion at
-  // submission.
-  reg("pld.system.defer_wait_event", [](const ir::CallPtr&, codegen::CodegenBase&) { return std::string{}; });
+  // URMA helpers register completion at submission. RDMA keeps the native
+  // event until this explicit handoff or an issuing-core wait consumes it.
+  reg("pld.system.defer_wait_event", [](const ir::CallPtr& op, codegen::CodegenBase& backend) {
+    AsPto(backend).EmitRdmaCompletion(op);
+    return std::string{};
+  });
+  reg("pld.system.wait_event", [](const ir::CallPtr& op, codegen::CodegenBase& backend) {
+    AsPto(backend).EmitRdmaCompletion(op);
+    return std::string{};
+  });
   // V1 asynchronous URMA transfer, emitted straight from the tensor-level op
   // (no tile staging, no lower-to-tile step).
   reg("pld.tensor.put_async", [](const ir::CallPtr& op, codegen::CodegenBase& codegen) {

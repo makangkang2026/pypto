@@ -50,6 +50,7 @@
 
 #include <any>
 #include <cstddef>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -70,7 +71,8 @@ namespace {
 constexpr const char* kOpName = "pld.tensor.put_async";
 
 TypePtr DeducePutAsyncType(const std::vector<ExprPtr>& args,
-                           const std::vector<std::pair<std::string, std::any>>& kwargs) {
+                           const std::vector<std::pair<std::string, std::any>>& kwargs,
+                           bool allow_rdma = false) {
   CHECK(args.size() == 3 || args.size() == 6) << kOpName
                                               << " requires 3 positional arguments (dst, peer, src) or 6 "
                                                  "(dst, peer, src, dst_offsets, src_offsets, shape), but got "
@@ -106,7 +108,7 @@ TypePtr DeducePutAsyncType(const std::vector<ExprPtr>& args,
   // window view larger than its backing allocation, and the transfer-region
   // validators above bound this request to the endpoint view. Symbolic view or
   // slot sizes are checked by the generated host guard at the window declaration.
-  comm_op::ValidateAsyncEngine(kwargs, kOpName);
+  comm_op::ValidateAsyncEngine(kwargs, kOpName, allow_rdma);
 
   // The result is the destination buffer itself; no fresh allocation is made.
   return args[0]->GetType();
@@ -150,7 +152,31 @@ REGISTER_OP("pld.tensor.put_async")
     .set_arg_effect(2, ArgEffect::Read)
     .set_output_reuses_input(0)
     .set_write_channel(WriteChannel::Dma)
-    .f_deduce_type(DeducePutAsyncType);
+    .f_deduce_type([](const std::vector<ExprPtr>& args, const comm_op::Kwargs& kwargs) {
+      return DeducePutAsyncType(args, kwargs);
+    });
+
+REGISTER_OP("pld.tensor.put_async_event")
+    .set_description("Submit a single-peer write and return (destination, completion event).")
+    .set_op_category("DistributedOp")
+    .add_argument("dst", "Remote window-bound GM destination")
+    .add_argument("peer", "Remote rank")
+    .add_argument("src", "Local GM source")
+    .set_attr<int>("engine")
+    .set_core_affinity(core_affinity::CoreAffinity::VECTOR)
+    .no_memory_spec()
+    .set_output_arity(2)
+    .set_tuple_result_alias(0, 0)
+    .set_arg_effect(0, ArgEffect::ReadWrite)
+    .set_arg_effect(1, ArgEffect::Read)
+    .set_arg_effect(2, ArgEffect::Read)
+    .set_write_channel(WriteChannel::Dma)
+    .f_deduce_type([](const std::vector<ExprPtr>& args, const comm_op::Kwargs& kwargs) -> TypePtr {
+      const std::string name = "pld.tensor.put_async_event";
+      CHECK(args.size() == 3) << name << " requires (dst, peer, src)";
+      DeducePutAsyncType(args, kwargs, /*allow_rdma=*/true);
+      return std::make_shared<TupleType>(std::vector<TypePtr>{args[0]->GetType(), GetAsyncEventType()});
+    });
 
 }  // namespace ir
 }  // namespace pypto

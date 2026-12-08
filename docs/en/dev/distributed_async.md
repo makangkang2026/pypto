@@ -1,5 +1,110 @@
 # Async transfer validation
 
+## A3 RDMA session and request events
+
+On Ascend 910, use `engine=pld.CommEngine.RDMA` with
+`pld.tensor.put_async_event(dst, peer, src)` or
+`pld.tensor.get_async_event(dst, peer, src)`. Both return `(dst_alias, event)`.
+The destination is read/write and the source is read-only. The event must be
+waited or deferred exactly once in the submitting InCore function, in the same
+branch and loop iteration. Direct HOST, CHIP and SPMD submissions are rejected.
+The destination-only `put_async/get_async` APIs retain their URMA contract.
+
+Tile code can explicitly build `pld.system.make_session(ctx,
+engine=pld.CommEngine.RDMA)` and reuse it with
+`pld.tile.put_async(dst, peer, src, session)` / `get_async`. A session belongs
+to this AIV invocation and workspace; peer is supplied on every request. The
+compiler materializes Tensor sessions and plans 512 bytes of UB storage. Its
+upper 256 bytes provide native scratch at a nonzero relative address, satisfying
+the ISA's non-null requirement even when the allocation begins at UB0.
+Scratch remains live through the last
+completion operation. It is never assigned a hard-coded address in user kernels.
+
+Both endpoints must be contiguous, same-dtype registered views of the same
+RDMA-only DEVICE domain. Each request uses QP 0, is 64-byte aligned, and has a
+positive byte count no greater than INT32_MAX. There is no local staging,
+Host send path, batching or scatter/gather. Tensor descriptor start offsets and
+named-window offsets are included once by the existing pointer/view lowering;
+the adapter translates the remote view offset to the provider's peer MR.
+Use `pl.tensor.view(window, [1, count], offsets=[0, offset])` to select a GM range;
+`pl.slice` in InCore lowers to a tile load and is not a registered RDMA endpoint.
+
+`pld.system.wait_event(event[, session])` executes the ISA native
+`event.Wait(session)` on the submitting AIV and returns BOOL. A false result
+also records a task failure; it cannot release a consumer. A successful GET
+wait permits reading the destination in the same kernel.
+`pld.system.defer_wait_event(event[, session])` registers the real completion
+token once. Only after that AIV's FIN does AICPU take over polling; both kernel
+success and every deferred completion gate downstream tasks. Submission itself
+does not register defer. All sessions share an invocation-local reservation
+counter so accepted, unresolved events retain completion-tracking capacity.
+
+The native adapter is compiled into the business AIV kernel and checks its
+runtime helper ABI. It reuses Simpler's checked, non-CQ-consuming submission
+core and existing IN_DIE completion token. The original SDK checked wrappers
+keep their combined submit-and-defer contract. Compiler flags, including the
+existing RDMA capability defines, come from Simpler's full SDK command token.
+Use an SDK/runtime built with the existing RDMA workspace overlay enabled;
+missing support produces a build failure instead of selecting another engine.
+
+`compiled.prepare(rdma_config=...)` accepts a Simpler `RdmaConfig` or a mapping
+of its fields (`qp_num`, `base_port`, `roce_ips`). The same normalized settings
+are projected onto generated, persistent and external RDMA domains.
+`worker.create_comm_domain(..., rdma_config=...)` can override them for an
+external domain. Host code only prepares resources and dispatches normal tasks.
+
+Compilation and host tests do not establish device correctness. Device
+acceptance must cover same-kernel GET wait/consume and deferred downstream
+consumers, data canaries, repeated submissions and CQ wraparound. Concurrent
+independent tasks sharing a physical CQ remain a common URMA/RDMA validation
+item; this path introduces no pre-FIN AICPU progress service or new queue lock.
+
+The development checks rebuild the local extension, exercise both memory
+planners and completion modes, and compile complete kernels through the
+production PyPTO/SDK command. After activating the project environment and
+the matching CANN SDK, run:
+
+```bash
+export PYTHONPATH="$PWD/python"
+export SIMPLER_ENABLE_PTO_RDMA_WORKSPACE=1
+# Set PTOAS_ROOT to the toolchain-pinned PTOAS installation first.
+bash tests/scripts/build_rdma_development.sh
+bash tests/scripts/verify_rdma_development.sh /path/to/runtime-pinned-pto-isa
+```
+
+JUnit reports and device ELF files are written under `build/rdma-native`.
+The distributed `--codegen-only` check prepares two-rank PUT/GET programs at
+256 B, 4 KiB and 64 KiB, including native wait/consume and deferred consumers.
+PUT verifies the remote destination after both ranks finish; its local consumer
+reads the unchanged source, because local completion does not order a peer's PUT.
+These results are compile checks; run the same system tests on assigned idle
+devices without `--codegen-only` for device acceptance. Build the full replay
+bundle before requesting cards, then submit one selected case per allocation:
+
+```bash
+python tests/scripts/prepare_rdma_onboard.py build/rdma-onboard
+python tests/scripts/prepare_rdma_onboard.py build/rdma-onboard --operation=put
+python tests/scripts/prepare_rdma_onboard.py build/rdma-onboard --layer=tile
+python tests/scripts/prepare_rdma_onboard.py build/rdma-onboard --layer=tile --operation=put
+task-submit --device auto --device-num 2 --max-time 300 --run \
+  'bash runtime/.claude/skills/onboard-arch-precheck/check.sh a2a3 && \
+   python -m pytest "tests/st/distributed/test_l3_rdma_events.py::test_registered_rdma_events[wait-256]" \
+   --platform=a2a3 --device="$TASK_DEVICE" -n 0 --rdma-prepared-dir=build/rdma-onboard'
+```
+
+`--rdma-prepared-dir` requires complete binary manifests; it does not fall back
+to compiling while cards are held. Repeat the allocation separately for each
+remaining operation/payload/completion case. PUT uses the separate
+`test_registered_rdma_put_events` test with the same parameter IDs.
+The `test_registered_rdma_tile_events` cases exercise explicit Tile sessions
+for PUT/GET with both completion modes at 256 bytes. The Tensor cases also
+cover 4 KiB and 64 KiB. Every case reuses its registered windows for three
+rounds and verifies the payload, unchanged source, and both 64-byte canaries.
+Hardware cases skip when the existing RDMA overlay switch is disabled;
+dedicated acceptance enables it and requires zero skipped cases.
+
+## Existing A5 destination-only URMA transfers
+
 `pld.tensor.put_async` and `pld.tensor.get_async` lower on the A5 backend to a
 dtype-suffixed external helper call (`pypto_urma_{put,get}_async_<dtype>`). The
 helper validates the request against both endpoint tensor extents and the

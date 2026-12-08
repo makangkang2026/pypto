@@ -35,6 +35,8 @@ from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
 
+from pypto.backend._rdma_adapter import generate_rdma_adapter, uses_rdma
+
 # importlib.resources.abc is new in 3.11; older interpreters expose the same
 # protocol from importlib.abc. The version check keeps the import statically
 # decidable, so pyright resolves the branch matching the configured
@@ -53,6 +55,7 @@ from pypto._function_attrs import (
     EXTERNAL_RUNTIME_ATTR,
     EXTERNAL_SOURCE_ATTR,
 )
+from pypto._rdma_event import RDMA_EVENT_ABI
 from pypto._target import runtime_implementation_name
 from pypto.backend import driver
 from pypto.backend._host_tensor_args import host_tensor_indices as _host_tensor_indices
@@ -1094,8 +1097,12 @@ def _generate_urma_transfer_adapter(*functions: _ir_core.Function) -> str:
     ``(get, dtype)`` pairs actually present get a C++ definition. The generic
     implementation is shared.
     """
+    rdma_functions = tuple(func for func in functions if uses_rdma(func))
+    functions = tuple(func for func in functions if not uses_rdma(func))
     pairs = {pair for func in functions for pair in _collect_urma_transfer_dtypes(func)}
     parts: list[str] = []
+    if rdma_functions:
+        parts.append(generate_rdma_adapter(*rdma_functions))
     if any(_function_uses_ops(func, frozenset({_URMA_SESSION_OP})) for func in functions):
         parts.append(_URMA_SESSION_ADAPTER)
     wrappers: list[str] = []
@@ -1463,7 +1470,13 @@ def _generate_kernel_header(
     needs_intrinsic = uses_spmd or uses_subblock or uses_sdma or uses_l2_cache_offset
     spmd_override = '#include "intrinsic.h"\n' if needs_intrinsic else ""
     deferred_completion_include = _DEFERRED_COMPLETION_INCLUDE if uses_deferred_completion else ""
-    urma_transfer_include = _URMA_TRANSFER_INCLUDE if uses_urma_transfer else ""
+    urma_transfer_include = (
+        '#include "backend/rdma/rdma_event_kernel.h"\n'
+        if uses_rdma(func)
+        else _URMA_TRANSFER_INCLUDE
+        if uses_urma_transfer
+        else ""
+    )
 
     return _KERNEL_HEADER.format(
         func_name=func.name,
@@ -1706,6 +1719,7 @@ class _KernelCompileRequirements:
 
     vpto_sources: dict[str, list[str]] = field(default_factory=dict[str, list[str]])
     binary_policy: dict[str, str] = field(default_factory=dict[str, str])
+    rdma_event_kernels: set[str] = field(default_factory=set[str])
 
 
 def _generate_config_file(
@@ -1824,6 +1838,9 @@ def _generate_config_file(
                 entry += ', "builtin": True'
             else:
                 entry += f', "code_name": "{name}"'
+        entry += (
+            f', "rdma_event_abi": {RDMA_EVENT_ABI}' if name in compile_requirements.rdma_event_kernels else ""
+        )
         helpers = compile_requirements.vpto_sources.get(name, [])
         if helpers:
             paths = ", ".join(f"str(_ROOT_DIR / {path!r})" for path in helpers)
@@ -3226,6 +3243,12 @@ def _generate_single_chip(
                     host_tensor_indices=host_indices,
                     unshared_code_names=codegen_free_kernels,
                     compile_requirements=_KernelCompileRequirements(
+                        rdma_event_kernels={
+                            func.name
+                            for unit in units
+                            if any(uses_rdma(member) for member in unit.funcs)
+                            for func in unit.funcs
+                        },
                         binary_policy={
                             f.name: f.attrs[EXTERNAL_BINARY_POLICY_ATTR]
                             for f in transformed_program.functions.values()

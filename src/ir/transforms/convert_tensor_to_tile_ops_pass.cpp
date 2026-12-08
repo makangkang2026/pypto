@@ -41,6 +41,8 @@
 namespace pypto {
 namespace ir {
 
+FunctionPtr MaterializeAsyncSessions(const FunctionPtr& func);
+
 using tensor_to_tile::AddedOutputBindings;
 using tensor_to_tile::AddedOutputMap;
 using tensor_to_tile::CallShapePlans;
@@ -69,7 +71,8 @@ Pass ConvertTensorToTileOps() {
     std::unordered_map<std::string, FunctionPtr> all_transformed_funcs;
     std::vector<FunctionPtr> functions_phase1;
     CallShapePlans shape_plans;
-    for (const auto& [gvar, func] : program->functions_) {
+    for (const auto& [gvar, original_func] : program->functions_) {
+      auto func = MaterializeAsyncSessions(original_func);
       shape_plans.emplace(func->name_, CallShapeBindingPlan(func));
       // Buffer kernels already carry explicit storage and separate data /
       // metadata effects; functional tensor-to-tile conversion must leave

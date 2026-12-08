@@ -228,6 +228,7 @@ set(PYPTO_SOURCES
     src/ir/transforms/synthesize_allreduce_signals_pass.cpp
     src/ir/transforms/materialize_ccu_bindings.cpp
     src/ir/transforms/materialize_comm_domain_scopes_pass.cpp
+    src/ir/transforms/materialize_async_sessions_pass.cpp
     src/ir/transforms/lower_host_tensor_collectives_pass.cpp
     src/ir/transforms/lower_l2/ccu_collectives.cpp
     src/ir/transforms/lower_l2_tensor_collectives_pass.cpp

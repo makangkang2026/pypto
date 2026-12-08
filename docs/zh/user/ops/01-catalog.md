@@ -232,6 +232,9 @@ push 与 pop 必须**配对**，且每次 pop 都必须有对应的 `tfree`。�
 | Barrier | [`pld.tensor.barrier`][pypto.language.distributed.op.tensor_ops.barrier] | — | — | — | — | Signal 为 INT32，每次调用单次使用。 |
 | Put | [`pld.tensor.put`][pypto.language.distributed.op.tensor_ops.put] | — | — | `None_` / `Add` | 所有 GM dtype | `dst` 必须是 window-bound。支持分块和流水线 staging。 |
 | Get | [`pld.tensor.get`][pypto.language.distributed.op.tensor_ops.get] | — | — | — | 所有 GM dtype | `src` 必须是 window-bound。支持分块和流水线 staging。 |
+| RDMA Put Event | `pld.tensor.put_async_event` | A3 RDMA，InCore | — | — | 两端一致的 GM dtype | 返回 `(dst, event)`；两端必须是同一 RDMA 域的已注册视图，并配对 wait 或 defer。 |
+| Async PUT | `pld.tensor.put_async` | A5 URMA，InCore | — | — | 两端一致的 GM dtype | 返回目标别名，完成责任由发起 task 承担。远端目标必须是窗口，本地源可为普通 GM。 |
+| RDMA Get Event | `pld.tensor.get_async_event` | A3 RDMA，InCore | — | — | 两端一致的 GM dtype | 返回 `(dst, event)`；原生 wait 成功后可在同一 AIV 消费。见 [RDMA 事件](../distributed/02-primitives.md#a3-rdma-session-与-event)。 |
 | Notify | [`pld.system.notify`][pypto.language.distributed.op.system_ops.notify] | `AtomicAdd` / `Set` | — | — | — | 仅副作用的信号投递。 |
 | Wait | [`pld.system.wait`][pypto.language.distributed.op.system_ops.wait] | `Eq` / `Ge` | — | — | — | 仅副作用的信号阻塞。 |
 | Deferred Wait | [`pld.system.defer_wait`][pypto.language.distributed.op.system_ops.defer_wait] | 仅 `Ge` | — | — | INT32 signal | 注册单调 counter 条件而不让 AIV 自旋；Simpler 保持普通 waiter TaskId 未完成，后续工作使用普通 `deps=[wait_tid]`。 |

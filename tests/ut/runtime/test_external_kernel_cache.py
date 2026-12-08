@@ -9,6 +9,7 @@
 
 """Regression tests for compiled kernel binary cache identity."""
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -314,6 +315,32 @@ def test_unknown_binary_policy_fails_before_compilation(tmp_path, device_runner)
     with pytest.raises(ValueError, match="Unsupported external binary policy"):
         device_runner._compile_single_kernel(kernel, compiler, "a5", "isa", "runtime")
     assert not compiler.calls
+
+
+def test_rdma_cache_tracks_helper_and_sdk_flags(tmp_path, device_runner):
+    include = tmp_path / "include"
+    helper = include / "backend" / "rdma" / "rdma_event_kernel.h"
+    helper.parent.mkdir(parents=True)
+    helper.write_text("// helper revision one\n")
+    source = tmp_path / "entry.cpp"
+    source.write_text('#include "backend/rdma/rdma_event_kernel.h"\n')
+    kernel = {**_kernel(source, "aiv", 0), "external": False, "code_name": "entry", "rdma_event_abi": 1}
+    flags = ["-DPTO_RDMA_SUPPORTED", "-DPTO_RDMA_BACKEND_IN_DIE_SUPPORTED"]
+    compiler = _Compiler(runtime_include_dirs=[str(include)])
+    compiler.sdk = SimpleNamespace(incore_compile_cache_token=lambda core_type: {"flags": tuple(flags)})
+
+    def key():
+        return device_runner._kernel_cache_file(tmp_path, kernel, "a2a3", "isa", "runtime", compiler)
+
+    first = key()
+    helper.write_text("// helper revision two\n")
+    second = key()
+    assert first != second
+    flags.append("-DSDK_BUILD_VARIANT")
+    assert second != key()
+    kernel["rdma_event_abi"] = 2
+    with pytest.raises(ValueError, match="RDMA event adapter ABI"):
+        key()
 
 
 if __name__ == "__main__":

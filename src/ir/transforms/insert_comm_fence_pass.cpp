@@ -117,7 +117,8 @@ bool EventNeedsLocalAcquire(const CallPtr& call, AsyncHandleDefinitions& definit
   if (!IsOp(call, "pld.system.wait_event")) return false;
   if (call->args_.empty()) return true;
   const auto producer = As<Call>(definitions.EventProducer(call->args_.front()).value);
-  return !producer || As<GlobalVar>(producer->op_) || !IsOp(producer, "pld.tile.put_async");
+  return !producer || As<GlobalVar>(producer->op_) ||
+         (!IsOp(producer, "pld.tile.put_async") && !IsOp(producer, "pld.tensor.put_async_event"));
 }
 
 // Device scalar LD/ST use the per-core D-cache. Communication and prefetch
@@ -197,10 +198,11 @@ class KernelCacheAccess : public IRVisitor {
             distributed &&
             (IsOp(call, "pld.tile.get_async") || IsOp(call, "pld.tile.put_async") ||
              IsOp(call, "pld.tensor.get_async") || IsOp(call, "pld.tensor.put_async") ||
-             IsOp(call, "pld.tensor.get_async_event") || IsOp(call, "pld.system.wait_event") ||
-             IsOp(call, "pld.system.defer_wait_event") || IsOp(call, "pld.system.make_session") ||
-             IsOp(call, "pld.system.get_comm_ctx") || IsOp(call, "pld.system.rank") ||
-             IsOp(call, "pld.system.nranks") || IsOp(call, "pld.system.wait"));
+             IsOp(call, "pld.tensor.get_async_event") || IsOp(call, "pld.tensor.put_async_event") ||
+             IsOp(call, "pld.system.wait_event") || IsOp(call, "pld.system.defer_wait_event") ||
+             IsOp(call, "pld.system.make_session") || IsOp(call, "pld.system.get_comm_ctx") ||
+             IsOp(call, "pld.system.rank") || IsOp(call, "pld.system.nranks") ||
+             IsOp(call, "pld.system.wait"));
         cached_payload |= scalar || soft_sync || (distributed && !transport);
       }
       may_access |= scalar ||

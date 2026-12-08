@@ -1983,6 +1983,27 @@ def test_generated_hit_checks_capabilities_of_ready_payload(tmp_path, fake_runti
     load.assert_not_called()
 
 
+@pytest.mark.parametrize("invalid_abi", [2, True])
+def test_prebuilt_rdma_event_contract_is_preserved_and_checked(tmp_path, invalid_abi):
+    _prebuilt.write_chip_binaries(
+        tmp_path,
+        "a2a3",
+        {"source": "main.cpp", "function_name": "entry"},
+        [({"func_id": 0, "name": "rdma", "signature": [], "rdma_event_abi": 1}, b"device bytes")],
+        b"orchestration",
+        "tensormap_and_ringbuffer",
+        {},
+    )
+    loaded = _prebuilt._read_chip(tmp_path, "a2a3", None)
+    assert loaded["kernels"][0]["rdma_event_abi"] == 1
+    manifest = tmp_path / _prebuilt.BINARY_MANIFEST
+    record = json.loads(manifest.read_text())
+    record["kernels"][0]["rdma_event_abi"] = invalid_abi
+    manifest.write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="RDMA event adapter ABI"):
+        _prebuilt._read_chip(tmp_path, "a2a3", None)
+
+
 def test_shared_binary_keeps_distinct_registrations(tmp_path, fake_runtime):
     kernels = [
         ({"func_id": 0, "name": "step", "signature": [Direction.IN]}, b"same code"),

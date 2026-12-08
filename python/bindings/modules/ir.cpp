@@ -1996,7 +1996,8 @@ void BindIR(nb::module_& m) {
                         "Communication engine selected by distributed ops")
       .value("Default", CommEngine::kDefault, "Use the default allgather lowering")
       .value("URMA", CommEngine::kURMA, "A5 URMA remote transfer")
-      .value("CCU", CommEngine::kCCU, "A5 CCU allgather");
+      .value("CCU", CommEngine::kCCU, "A5 CCU allgather")
+      .value("RDMA", CommEngine::kRDMA, "A3 RDMA single-peer transfer");
 
   nb::enum_<AccPhase>(ir, "AccPhase", nb::is_arithmetic(),
                       "Producer-side unit-flag phase for GEMV accumulator operations")

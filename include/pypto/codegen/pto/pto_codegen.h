@@ -730,6 +730,9 @@ class PTOCodegen : public CodegenBase {
   void EmitUrmaScatterGet(const ir::CallPtr& op);
   void EmitUrmaGatherPut(const ir::CallPtr& op);
   void EmitUrmaTileTransfer(const ir::CallPtr& op, bool is_put);
+  void EmitRdmaMakeSession(const ir::CallPtr& op);
+  void EmitRdmaTransfer(const ir::CallPtr& op);
+  void EmitRdmaCompletion(const ir::CallPtr& op);
 
   /**
    * @brief SSA name of the synthetic SPMD block_idx param.
@@ -1430,6 +1433,8 @@ class PTOCodegen : public CodegenBase {
     std::map<const ir::Var*, std::vector<ir::VarPtr>> tuple_element_index;
     /// Tile async transfer result tuple to its borrowed destination tensor (element zero).
     std::map<const ir::Var*, ir::VarPtr> urma_transfer_destinations;
+    std::map<const ir::Var*, std::string> rdma_events;
+    std::string rdma_task_state;
 
     std::string current_expr_value;
     std::vector<std::string> yield_buffer;
@@ -1500,6 +1505,8 @@ class PTOCodegen : public CodegenBase {
 
       tuple_element_index.clear();
       urma_transfer_destinations.clear();
+      rdma_events.clear();
+      rdma_task_state.clear();
       current_function.reset();
       current_result_var.reset();
       current_result_buf.clear();

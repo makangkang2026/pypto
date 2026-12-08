@@ -28,12 +28,19 @@ from ...utils import _get_span_or_capture, _normalize_expr, _to_make_tuple
 from .tensor_ops import _normalize_async_engine
 
 
-def make_session(comm_ctx: Expr, *, engine: CommEngine = CommEngine.URMA, span: Span | None = None) -> Call:
+def make_session(
+    comm_ctx: Expr,
+    _scratch: Expr | None = None,
+    *,
+    engine: CommEngine = CommEngine.URMA,
+    span: Span | None = None,
+) -> Call:
     """Create an AIV-local communication session that PUT and GET can reuse across peers.
 
     Args:
         comm_ctx: Communication context identifying the workspace.
-        engine: Communication engine. Currently only URMA is supported.
+        engine: URMA on A5, or RDMA on A3.
+        _scratch: Compiler-owned UB allocation in materialized IR; omit in user code.
         span: Source location for the call. Captured from the caller when omitted.
 
     Returns:
@@ -42,11 +49,16 @@ def make_session(comm_ctx: Expr, *, engine: CommEngine = CommEngine.URMA, span: 
     actual_span = _get_span_or_capture(span, frame_offset=1)
     engine_value = _normalize_async_engine(engine, "pld.system.make_session")
     return _ir_core.create_op_call(
-        "pld.system.make_session", [comm_ctx], {"engine": engine_value}, actual_span
+        "pld.system.make_session",
+        [comm_ctx] if _scratch is None else [comm_ctx, _scratch],
+        {"engine": engine_value},
+        actual_span,
     )
 
 
-def wait_event(event: Expr, session: Expr | None = None, *, span: Span | None = None) -> Call:
+def wait_event(
+    event: Expr, session: Expr | None = None, _scratch: Expr | None = None, *, span: Span | None = None
+) -> Call:
     """Wait in the issuing kernel for a distributed PUT or GET to complete.
 
     Args:
@@ -60,10 +72,14 @@ def wait_event(event: Expr, session: Expr | None = None, *, span: Span | None = 
     """
     actual_span = _get_span_or_capture(span, frame_offset=1)
     args = [event] if session is None else [event, session]
+    if _scratch is not None:
+        args.append(_scratch)
     return _ir_core.create_op_call("pld.system.wait_event", args, {}, actual_span)
 
 
-def defer_wait_event(event: Expr, session: Expr | None = None, *, span: Span | None = None) -> Call:
+def defer_wait_event(
+    event: Expr, session: Expr | None = None, _scratch: Expr | None = None, *, span: Span | None = None
+) -> Call:
     """Hand completion of a distributed transfer to the issuing task.
 
     Args:
@@ -76,6 +92,8 @@ def defer_wait_event(event: Expr, session: Expr | None = None, *, span: Span | N
     """
     actual_span = _get_span_or_capture(span, frame_offset=1)
     args = [event] if session is None else [event, session]
+    if _scratch is not None:
+        args.append(_scratch)
     return _ir_core.create_op_call("pld.system.defer_wait_event", args, {}, actual_span)
 
 

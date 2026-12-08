@@ -47,6 +47,7 @@ from typing import TYPE_CHECKING, Any
 import torch
 
 from pypto._external_source import external_source_digest, kernel_binary_cache_path
+from pypto._rdma_event import validate_rdma_event_abi
 from pypto.pypto_core.passes import RuntimeKind, runtime_kind_to_name
 
 from . import _callable_identity, _device_image, _vpto
@@ -145,8 +146,10 @@ def _kernel_cache_file(
     helper_snapshot: tuple[str, ...] | None = None,
 ) -> Path:
     """Return a collision-free cache path for one compiled kernel binary."""
+    rdma_abi = kernel.get("rdma_event_abi")
+    validate_rdma_event_abi(rdma_abi, platform)
     include_dirs = []
-    if kernel.get("external", False) or kernel.get("builtin", False):
+    if kernel.get("external", False) or kernel.get("builtin", False) or rdma_abi is not None:
         include_dirs = [
             *compiler.get_incore_include_dirs(),
             *compiler.get_kernel_include_dirs(runtime_name),
@@ -161,7 +164,7 @@ def _kernel_cache_file(
         core_type=kernel["core_type"],
         func_id=_generated_cache_identity(kernel),
         platform=platform,
-        external=bool(kernel.get("external", False) or kernel.get("builtin", False)),
+        external=bool(kernel.get("external", False) or kernel.get("builtin", False) or rdma_abi is not None),
         pto_isa_root=pto_isa_root,
         runtime_name=runtime_name,
         include_dirs=include_dirs,
@@ -169,6 +172,17 @@ def _kernel_cache_file(
     if helpers:
         identity = compiler.vpto_cache_identity(helpers, kernel["core_type"], snapshot=helper_snapshot)
         path = path.with_name(f"{path.stem}_vpto_{identity[:24]}{path.suffix}")
+    if rdma_abi is not None:
+        identity = external_source_digest(
+            [kernel["source"]],
+            metadata=(str(rdma_abi), repr(compiler.sdk.incore_compile_cache_token(kernel["core_type"]))),
+            include_dirs=[
+                *include_dirs,
+                str(Path(pto_isa_root) / "include"),
+                str(Path(pto_isa_root) / "pkg_inc"),
+            ],
+        )
+        path = path.with_name(f"{path.stem}_rdma_{identity[:24]}{path.suffix}")
     return path
 
 
@@ -628,6 +642,8 @@ def _compile_and_assemble_locked(
                 )
 
     kernels = kernel_config.KERNELS
+    for kernel in kernels:
+        validate_rdma_event_abi(kernel.get("rdma_event_abi"), platform)
     orchestration = kernel_config.ORCHESTRATION
     runtime_config = getattr(kernel_config, "RUNTIME_CONFIG", {})
     # Default to the runtime that ``pto_backend`` bakes into every generated

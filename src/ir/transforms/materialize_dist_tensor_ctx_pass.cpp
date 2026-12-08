@@ -21,6 +21,7 @@
 
 #include "pypto/core/error.h"
 #include "pypto/core/logging.h"
+#include "pypto/ir/comm.h"
 #include "pypto/ir/expr.h"
 #include "pypto/ir/function.h"
 #include "pypto/ir/kind_traits.h"
@@ -37,6 +38,7 @@
 #include "pypto/ir/transforms/utils/return_lineage_utils.h"
 #include "pypto/ir/type.h"
 #include "pypto/ir/verifier/verifier.h"
+#include "src/ir/transforms/utils/async_completion.h"
 #include "src/ir/transforms/utils/var_value_collector.h"
 
 namespace pypto {
@@ -160,6 +162,7 @@ class MaterializeDistTensorCtxMutator : public IRMutator {
 
   FunctionPtr VisitFunction(const FunctionPtr& func) override {
     current_func_ = func;
+    async_definitions_ = std::make_unique<AsyncHandleDefinitions>(func->body_);
     handle_contexts_.reset();
     current_plan_ = nullptr;
     current_alias_to_ctx_.clear();
@@ -283,7 +286,9 @@ class MaterializeDistTensorCtxMutator : public IRMutator {
       const auto& window = call->args_[is_put ? 0 : 2];
       auto remote_ctx = LookupExistingCtx(window);
       auto session_ctx = LookupSessionCtx(op->args_[3]);
-      CHECK_SPAN(remote_ctx && session_ctx == remote_ctx, call->span_)
+      const auto builder = As<Call>(async_definitions_->Resolve(op->args_[3]).value);
+      const bool rdma = builder && builder->GetKwarg<int>("engine", 0) == static_cast<int>(CommEngine::kRDMA);
+      CHECK_SPAN(remote_ctx && session_ctx && (rdma || session_ctx == remote_ctx), call->span_)
           << call->op_->name_
           << " requires a session from the same DistributedTensor parameter as its remote "
           << (is_put ? "destination " : "source ") << DescribeDistValue(window);
@@ -461,6 +466,7 @@ class MaterializeDistTensorCtxMutator : public IRMutator {
   ProgramPtr program_;
   const std::unordered_map<std::string, FunctionCtxPlan>& plans_;
   FunctionPtr current_func_;
+  std::unique_ptr<AsyncHandleDefinitions> async_definitions_;
   const FunctionCtxPlan* current_plan_ = nullptr;
   std::unordered_map<const Var*, VarPtr> current_alias_to_ctx_;
   std::unordered_map<const Var*, std::vector<VarPtr>> current_tuple_to_ctx_;

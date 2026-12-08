@@ -22,7 +22,15 @@ from pypto.pypto_core.ir import AtomicType, Call, Expr, Span
 from ...utils import _get_span_or_capture, _normalize_expr, _to_make_tuple
 
 
-def put_async(dst: Expr, peer: int | Expr, src: Expr, session: Expr, *, span: Span | None = None) -> Call:
+def put_async(
+    dst: Expr,
+    peer: int | Expr,
+    src: Expr,
+    session: Expr,
+    _scratch: Expr | None = None,
+    *,
+    span: Span | None = None,
+) -> Call:
     """Submit a single-peer PUT from a dense local GM view to a remote window.
 
     Args:
@@ -37,10 +45,21 @@ def put_async(dst: Expr, peer: int | Expr, src: Expr, session: Expr, *, span: Sp
     """
     actual_span = _get_span_or_capture(span, frame_offset=1)
     peer_expr = _normalize_expr(peer, actual_span, int_dtype=DataType.INT32)
-    return _ir_core.create_op_call("pld.tile.put_async", [dst, peer_expr, src, session], {}, actual_span)
+    args = [dst, peer_expr, src, session]
+    if _scratch is not None:
+        args.append(_scratch)
+    return _ir_core.create_op_call("pld.tile.put_async", args, {}, actual_span)
 
 
-def get_async(dst: Expr, peer: int | Expr, src: Expr, session: Expr, *, span: Span | None = None) -> Call:
+def get_async(
+    dst: Expr,
+    peer: int | Expr,
+    src: Expr,
+    session: Expr,
+    _scratch: Expr | None = None,
+    *,
+    span: Span | None = None,
+) -> Call:
     """Submit a single-peer GET from a remote window into a dense local GM view.
 
     dst may be ordinary device memory or a window in any communication domain.
@@ -58,7 +77,10 @@ def get_async(dst: Expr, peer: int | Expr, src: Expr, session: Expr, *, span: Sp
     """
     actual_span = _get_span_or_capture(span, frame_offset=1)
     peer_expr = _normalize_expr(peer, actual_span, int_dtype=DataType.INT32)
-    return _ir_core.create_op_call("pld.tile.get_async", [dst, peer_expr, src, session], {}, actual_span)
+    args = [dst, peer_expr, src, session]
+    if _scratch is not None:
+        args.append(_scratch)
+    return _ir_core.create_op_call("pld.tile.get_async", args, {}, actual_span)
 
 
 def remote_load(

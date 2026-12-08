@@ -303,6 +303,42 @@ for peer in pl.range(nranks):
         acc = pl.add(acc, peer_tile)
 ```
 
+## A3 RDMA Session 与 Event
+
+RDMA 请求只在 InCore/AIV 函数内提交。Host、CHIP 函数准备通信域并调度内核，
+不负责发送数据。两端必须是同一 RDMA-only DEVICE 域内已注册的连续视图，dtype
+一致，地址和字节数满足 64 字节对齐，正数字节数不超过 INT32_MAX。普通 Tensor
+不会被隐式注册，也不会被复制到 staging 窗口。
+
+Tensor 接口自动构造并复用当前 invocation 内的 session：
+
+```python
+dst, event = pld.tensor.get_async_event(dst, peer, src, engine=pld.CommEngine.RDMA)
+if pld.system.wait_event(event):
+    value = pl.load(dst, [0, 0], [1, 64])
+```
+
+`pld.tensor.put_async_event(dst, peer, src, engine=pld.CommEngine.RDMA)`
+沿相反方向将本地源写入对端目标。两者立即返回目标别名及 event。原生 `wait_event`
+在发起请求的 AIV 上等待并返回成功标志。本地 PUT 完成不能证明其他 rank 向本 rank
+发起的 PUT 也已完成。
+
+Tile 接口显式传入与 peer 无关的 session；每个请求单独指定 peer，同一 session
+可提交多次请求：
+
+```python
+session = pld.system.make_session(pld.get_comm_ctx(src), engine=pld.CommEngine.RDMA)
+dst, event = pld.tile.get_async(dst, peer, src, session)
+pld.system.defer_wait_event(event, session)
+```
+
+`pld.tile.put_async` 使用相同的 event 合同。每个 event 必须在所在分支及循环迭代内
+恰好 wait 或 defer 一次。defer 在发起请求的 AIV FIN 后将完成处理移交 AICPU；
+内核与 RDMA 均成功后才放行依赖任务。提交本身不隐式 defer。session 和 event
+不能跨独立 task 或 run 传递。原有只返回目标的 `pld.tensor.put_async`、`get_async`
+保留 URMA 合同。工作区配置、构建依赖及验收命令见
+[A3 RDMA 实现与验证](../../dev/distributed_async.md)。
+
 ## 2 段 vs 3 段命名空间
 
 | 短格式 (`pld.*`) | 完整路径 |

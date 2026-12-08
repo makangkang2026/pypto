@@ -567,7 +567,9 @@ Pass InjectGMPipeBuffer() {
                       [](const CallPtr& op) {
                         // One shared scratch serves both directions: the slot is per
                         // physical AIV and a Gather pair fits the same 64-byte line.
-                        return IsOp(op, "pld.tile.get_async") || IsOp(op, "pld.tile.put_async");
+                        // RDMA's fifth operand is its separately planned UB scratch.
+                        return (IsOp(op, "pld.tile.get_async") || IsOp(op, "pld.tile.put_async")) &&
+                               op->args_.size() == 4;
                       },
                       true});
     }

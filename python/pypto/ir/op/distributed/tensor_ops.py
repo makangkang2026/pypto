@@ -334,6 +334,23 @@ def put_async(
     return _ir_core.create_op_call("pld.tensor.put_async", args, {"engine": engine_value}, actual_span)
 
 
+def put_async_event(
+    dst: Expr, peer: int | Expr, src: Expr, *, engine: CommEngine = CommEngine.URMA, span: Span | None = None
+) -> Call:
+    """Submit one contiguous PUT and return the destination alias and request event.
+
+    RDMA requires both endpoints in the same registered DEVICE domain. The
+    request is issued by InCore code; completion must be waited or deferred.
+    """
+    actual_span = _get_span_or_capture(span, frame_offset=1)
+    return _ir_core.create_op_call(
+        "pld.tensor.put_async_event",
+        [dst, _normalize_expr(peer, actual_span, int_dtype=DataType.INT32), src],
+        {"engine": _normalize_async_engine(engine, "pld.tensor.put_async_event")},
+        actual_span,
+    )
+
+
 def get_async_event(
     dst: Expr, peer: int | Expr, src: Expr, *, engine: CommEngine = CommEngine.URMA, span: Span | None = None
 ) -> Call:
@@ -343,7 +360,7 @@ def get_async_event(
         dst: Local GM destination with the same shape and dtype as src.
         peer: Rank supplying the data.
         src: Window-bound source on the remote rank.
-        engine: Communication engine. Currently only URMA is supported.
+        engine: URMA, or RDMA for an A3 InCore request with registered endpoints.
         span: Source location for the call. Captured from the caller when omitted.
 
     Returns:
@@ -747,6 +764,7 @@ __all__ = [
     "get_async_event",
     "put",
     "put_async",
+    "put_async_event",
     "remote_store",
     "reduce_scatter",
     "window",

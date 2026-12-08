@@ -57,6 +57,7 @@ See [Async transfer validation](distributed_async.md) for the supported transfer
 | --------- | ------ |
 | `pld.system.make_session(comm_ctx, *, engine=pld.CommEngine.URMA)` | A peer-independent `pl.AsyncSession` for this AIV and workspace |
 | `pld.tensor.get_async_event(dst, peer, src, *, engine=pld.CommEngine.URMA)` | `(dst, event)`; tuple element 0 aliases the local destination |
+| `pld.tensor.put_async_event(dst, peer, src, *, engine=pld.CommEngine.RDMA)` | A3 RDMA `(dst, event)`; both operands are registered views in the same RDMA domain |
 | `pld.tile.get_async(dst, peer, src, session)` | `(dst_after, event)`, where `dst_after` aliases the local destination. `dst` may be ordinary GM or a window in any domain. Build the session from the source window's context. |
 | `pld.tile.put_async(dst, peer, src, session)` | `(dst_after, event)`, where `dst_after` aliases the remote destination window. `src` may be ordinary local GM or a locally readable window in any communication domain. The destination window supplies the session context. |
 | `pld.system.wait_event(event[, session])` | A `BOOL` success flag after waiting in the current kernel |
@@ -67,9 +68,12 @@ one peer. PUT takes a remote destination window and GET takes a remote source wi
 Both directions can reuse a session across peers and views of the same InCore
 `DistributedTensor` parameter. Build a separate session for each distinct remote
 window parameter, even when the host places both windows in the same domain.
-For tensor GET, call `wait_event(event)` or `defer_wait_event(event)`. For tile PUT and GET,
+For Tensor RDMA PUT/GET, call `wait_event(event)` or `defer_wait_event(event)`;
+both native AIV wait and deferred AICPU completion are implemented on A3.
+See [A3 RDMA sessions/events](distributed_async.md) for registration and alignment limits.
+For tile PUT and GET,
 wait and defer also accept the session that submitted the transfer. An in-kernel wait returns success to the caller. Deferring hands completion
-to the task so its consumers can use the destination after logical completion. The A5 TMR backend lowers an explicit session and single-segment tile PUT and GET through Simpler. In the lowered control flow, each transfer must reach exactly one `defer_wait_event` in its branch and iteration. Tensor event GET and in-kernel `wait_event` have frontend and IR support only.
+to the task so its consumers can use the destination after logical completion. The A5 TMR backend lowers an explicit session and single-segment tile PUT and GET through Simpler. In the lowered control flow, each transfer must reach exactly one `defer_wait_event` in its branch and iteration. For URMA, Tensor event GET and in-kernel `wait_event` have frontend and IR support only.
 
 One session can fetch from different peers. Each GET immediately submits and registers a task completion. Dependent tasks can consume the destinations after the issuing task retires.
 
